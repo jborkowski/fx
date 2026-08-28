@@ -852,6 +852,7 @@ pub const ModelListSnapshot = struct {
             .gateway => "gateway",
             .codex => provider_catalog.label(.codex),
             .grok => provider_catalog.label(.grok),
+            .antigravity => provider_catalog.label(.antigravity),
         };
     }
 
@@ -866,6 +867,7 @@ pub const ModelListSnapshot = struct {
             .authenticated_credential_rejected => "Your Gateway credential was rejected; using the public model catalog.",
             .chatgpt_subscription => "Codex models require an authenticated Codex catalog.",
             .grok_subscription => "Grok models require an authenticated Grok catalog.",
+            .antigravity_subscription => "Antigravity models require an authenticated Google catalog.",
         };
     }
 };

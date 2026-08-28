@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const antigravity_oauth = @import("antigravity_oauth.zig");
 const chatgpt_oauth = @import("chatgpt_oauth.zig");
 const grok_oauth = @import("grok_oauth.zig");
 const debug_trace = @import("../shared/debug_trace.zig");
@@ -22,6 +23,7 @@ pub const CatalogPublicOnly = union(enum) {
     authenticated_credential_rejected: Source,
     chatgpt_subscription,
     grok_subscription,
+    antigravity_subscription,
 
     fn credentialSource(self: CatalogPublicOnly) ?Source {
         return switch (self) {
@@ -31,6 +33,7 @@ pub const CatalogPublicOnly = union(enum) {
             .authenticated_credential_rejected => |source| source,
             .chatgpt_subscription => .chatgpt_subscription,
             .grok_subscription => .grok_subscription,
+            .antigravity_subscription => .antigravity_subscription,
         };
     }
 };
@@ -44,6 +47,7 @@ pub const CatalogAuthenticatedSource = enum {
     stored_key,
     chatgpt_subscription,
     grok_subscription,
+    antigravity_subscription,
 
     fn credentialSource(self: CatalogAuthenticatedSource) Source {
         return switch (self) {
@@ -53,6 +57,7 @@ pub const CatalogAuthenticatedSource = enum {
             .stored_key => .stored_key,
             .chatgpt_subscription => .chatgpt_subscription,
             .grok_subscription => .grok_subscription,
+            .antigravity_subscription => .antigravity_subscription,
         };
     }
 };
@@ -91,7 +96,7 @@ pub const CatalogAccess = union(enum) {
     pub fn publicFallbackAfterRejection(self: CatalogAccess) ?CatalogAccess {
         return switch (self) {
             .public_only => null,
-            .authenticated => |access| if (access.source == .chatgpt_subscription or access.source == .grok_subscription)
+            .authenticated => |access| if (access.source == .chatgpt_subscription or access.source == .grok_subscription or access.source == .antigravity_subscription)
                 null
             else
                 .{
@@ -168,6 +173,7 @@ pub fn catalogAccessForCredentialAndAccount(
         .stored_key => .stored_key,
         .chatgpt_subscription => .chatgpt_subscription,
         .grok_subscription => .grok_subscription,
+        .antigravity_subscription => .antigravity_subscription,
         .fx_login => blk: {
             const team = team_context orelse
                 return .{ .public_only = .fx_login_team_required };
@@ -180,8 +186,8 @@ pub fn catalogAccessForCredentialAndAccount(
         .authenticated = .{
             .source = authenticated_source,
             .credential = credential,
-            .team_context = if (authenticated_source == .chatgpt_subscription or authenticated_source == .grok_subscription) null else team_context,
-            .account_id = if (authenticated_source == .grok_subscription) account_id else null,
+            .team_context = if (authenticated_source == .chatgpt_subscription or authenticated_source == .grok_subscription or authenticated_source == .antigravity_subscription) null else team_context,
+            .account_id = if (authenticated_source == .grok_subscription or authenticated_source == .antigravity_subscription) account_id else null,
         },
     };
 }
@@ -202,6 +208,8 @@ pub const missing_chatgpt_credential_message = "fx needs a Codex subscription lo
 pub const missing_chatgpt_interactive_credential_message = "Codex needs a subscription login. Run /login, open Connections, then choose Codex subscription.";
 pub const missing_grok_credential_message = "fx needs a Grok subscription login for this model. Run fx login grok.";
 pub const missing_grok_interactive_credential_message = "Grok needs a subscription login. Run /login, open Connections, then choose Grok subscription.";
+pub const missing_antigravity_credential_message = "fx needs an Antigravity login for this model. Start fx, run /login, and choose Antigravity.";
+pub const missing_antigravity_interactive_credential_message = "Antigravity needs a Google login. Run /login, open Connections, then choose Antigravity.";
 pub const unreadable_store_message = "fx could not read the stored API key from " ++ stored_key_backend_label ++ ". A key may be saved but unreadable. Set FX_TRACE_LOG for the failing step, or set AI_GATEWAY_API_KEY.";
 
 test "public credential guidance spells fx lowercase" {
@@ -297,6 +305,13 @@ pub fn resolveForProvider(
             };
             return .{ .credential = credential };
         },
+        .antigravity => {
+            const credential = switch (mode) {
+                .stored => try loadStoredAntigravityCredential(alloc),
+                .refresh_if_needed => try loadAntigravityCredential(alloc, transport, .if_needed),
+            };
+            return .{ .credential = credential };
+        },
         .gateway => {},
     }
     return resolvePreferring(
@@ -304,7 +319,7 @@ pub fn resolveForProvider(
         transport,
         secret_store,
         mode,
-        if (preferred == .chatgpt_subscription or preferred == .grok_subscription) null else preferred,
+        if (preferred == .chatgpt_subscription or preferred == .grok_subscription or preferred == .antigravity_subscription) null else preferred,
     );
 }
 
@@ -394,6 +409,10 @@ fn loadPreferredSource(
             .stored => loadStoredGrokCredential(alloc),
             .refresh_if_needed => loadGrokCredential(alloc, transport, .if_needed),
         },
+        .antigravity_subscription => switch (mode) {
+            .stored => loadStoredAntigravityCredential(alloc),
+            .refresh_if_needed => loadAntigravityCredential(alloc, transport, .if_needed),
+        },
         else => loadSource(alloc, transport, secret_store, source),
     };
 }
@@ -411,6 +430,7 @@ pub fn loadSource(
         .stored_key => loadStoredKeyCredential(alloc, secret_store),
         .chatgpt_subscription => loadChatGptCredential(alloc, transport, .if_needed),
         .grok_subscription => loadGrokCredential(alloc, transport, .if_needed),
+        .antigravity_subscription => loadAntigravityCredential(alloc, transport, .if_needed),
     };
 }
 
@@ -436,6 +456,7 @@ pub fn sourceExists(
         },
         .chatgpt_subscription => chatgpt_oauth.sourceExists(alloc),
         .grok_subscription => grok_oauth.sourceExists(alloc),
+        .antigravity_subscription => antigravity_oauth.sourceExists(alloc),
         .stored_key => blk: {
             if (secret_store.isDisabled()) break :blk false;
             const stored = secret_store.load(alloc) catch |err| switch (err) {
@@ -519,6 +540,29 @@ fn loadStoredGrokCredential(alloc: std.mem.Allocator) !?Credential {
     return loadGrokCredential(alloc, oauth_transport.unavailable_provider, .stored);
 }
 
+fn loadAntigravityCredential(
+    alloc: std.mem.Allocator,
+    transport: oauth_transport.Provider,
+    mode: antigravity_oauth.RefreshMode,
+) !?Credential {
+    var access = (try antigravity_oauth.loadAccess(alloc, transport, mode)) orelse return null;
+    defer access.deinit(alloc);
+    const token = access.access_token;
+    access.access_token = &.{};
+    const project_id = access.project_id;
+    access.project_id = &.{};
+    return .{
+        .token = token,
+        .source = .antigravity_subscription,
+        .account_id = project_id,
+        .refresh_after_ms = access.refresh_after_ms,
+    };
+}
+
+fn loadStoredAntigravityCredential(alloc: std.mem.Allocator) !?Credential {
+    return loadAntigravityCredential(alloc, oauth_transport.unavailable_provider, .stored);
+}
+
 fn nonEmptyEnvValue(name: []const u8) ?[]const u8 {
     return nonEmptyValue(io_mod.getenv(name));
 }
@@ -568,6 +612,13 @@ pub fn refreshGrokCredential(
     transport: oauth_transport.Provider,
 ) !?Credential {
     return loadGrokCredential(alloc, transport, .force);
+}
+
+pub fn refreshAntigravityCredential(
+    alloc: std.mem.Allocator,
+    transport: oauth_transport.Provider,
+) !?Credential {
+    return loadAntigravityCredential(alloc, transport, .force);
 }
 
 fn refreshFxLoginCredentialLocked(
@@ -662,11 +713,12 @@ pub fn sourceLabel(source: Source) []const u8 {
         .stored_key => "stored API key (" ++ stored_key_backend_label ++ ")",
         .chatgpt_subscription => "Codex subscription",
         .grok_subscription => "Grok subscription",
+        .antigravity_subscription => "Antigravity",
     };
 }
 
 pub fn sourceRefreshable(source: Source) bool {
-    return source == .fx_login or source == .chatgpt_subscription or source == .grok_subscription;
+    return source == .fx_login or source == .chatgpt_subscription or source == .grok_subscription or source == .antigravity_subscription;
 }
 
 test "stored key label discloses the backend that answered" {

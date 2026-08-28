@@ -39,6 +39,7 @@ pub const LogoutFacts = struct {
 
 pub fn decideLogoutProvider(facts: LogoutFacts) model_provider.ProviderId {
     if (facts.requested) |provider| return provider;
+    if (facts.selected == .antigravity or facts.active_source == .antigravity_subscription) return .antigravity;
     if (facts.selected == .grok or facts.active_source == .grok_subscription) return .grok;
     if (facts.selected == .codex or facts.active_source == .chatgpt_subscription) return .codex;
 
@@ -73,6 +74,10 @@ pub fn signInCompletion(
             .{ .switch_provider = .grok }
         else
             .{ .activate_source = .grok_subscription },
+        .antigravity => if (provider_routing_supported)
+            .{ .switch_provider = .antigravity }
+        else
+            .{ .activate_source = .antigravity_subscription },
     };
 }
 

@@ -1115,6 +1115,7 @@ fn configuredProviderSelection(
         .gateway => default_model,
         .codex => return error.CodexModelNotSelected,
         .grok => return error.GrokModelNotSelected,
+        .antigravity => return error.AntigravityModelNotSelected,
     };
     return .{ .provider = provider, .model = model };
 }

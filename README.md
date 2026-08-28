@@ -53,6 +53,8 @@ The OpenAI Codex route uses ChatGPT subscription access directly and never sends
 
 The Grok route uses subscription access directly at xAI and never sends its OAuth token to Vercel AI Gateway or OpenAI. Its session is stored privately at `~/.fx/grok-auth.json`, refreshed when needed, and used only with the authenticated xAI catalog and Responses API.
 
+Antigravity OAuth can be connected from `/login` under **Connections**. fx completes Google authorization, provisions the Cloud Code Assist free tier when needed, discovers the companion project, and stores the refreshable session privately at `~/.fx/antigravity-auth.json`. Antigravity model transport is not yet exposed as a selectable provider.
+
 To use an AI Gateway API key instead:
 
 ```bash

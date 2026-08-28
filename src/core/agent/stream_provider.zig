@@ -233,6 +233,21 @@ pub const FailureKind = enum {
     provider_error,
 };
 
+pub fn failureKindForHttpStatus(status: std.http.Status) FailureKind {
+    return switch (status) {
+        .bad_request => .invalid_request,
+        .unauthorized => .unauthorized,
+        .forbidden => .forbidden,
+        .payload_too_large => .request_too_large,
+        .too_many_requests => .rate_limited,
+        .internal_server_error => .server_error,
+        .bad_gateway => .bad_gateway,
+        .service_unavailable => .unavailable,
+        .gateway_timeout => .gateway_timeout,
+        else => .provider_error,
+    };
+}
+
 pub const FailureDiagnostics = struct {
     schema: ?[]u8 = null,
     request_shape: ?[]u8 = null,

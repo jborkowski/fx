@@ -37,6 +37,15 @@ pub const entries = [_]Entry{
         .description = "SuperGrok or X Premium subscription",
         .subscription = true,
     },
+    .{
+        .id = .antigravity,
+        .slug = "antigravity",
+        .aliases = &.{"google"},
+        .name = "Antigravity",
+        .route_name = "Antigravity",
+        .description = "Google Antigravity / Cloud Code Assist account",
+        .subscription = true,
+    },
 };
 
 pub fn parse(value: []const u8) ?model_provider.ProviderId {

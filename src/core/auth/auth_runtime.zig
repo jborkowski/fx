@@ -1,6 +1,7 @@
 const std = @import("std");
 const api_key_validator = @import("api_key_validator.zig");
 const credentials = @import("credentials.zig");
+const antigravity_oauth = @import("antigravity_oauth.zig");
 const chatgpt_oauth = @import("chatgpt_oauth.zig");
 const grok_oauth = @import("grok_oauth.zig");
 const host = @import("../hosts/host.zig");
@@ -137,6 +138,10 @@ pub fn refreshCredentialTokenForAccount(
             .if_needed => (try credentials.loadSource(alloc, transport, host.unavailable_secret_store, source)) orelse return null,
             .force => (try credentials.refreshGrokCredential(alloc, transport)) orelse return null,
         },
+        .antigravity_subscription => switch (mode) {
+            .if_needed => (try credentials.loadSource(alloc, transport, host.unavailable_secret_store, source)) orelse return null,
+            .force => (try credentials.refreshAntigravityCredential(alloc, transport)) orelse return null,
+        },
         else => unreachable,
     };
     defer credential.deinit(alloc);
@@ -155,6 +160,7 @@ pub const AcquisitionAction = enum {
     login,
     chatgpt_login,
     grok_login,
+    antigravity_login,
     setup,
     change_team,
     switch_credential,
@@ -385,11 +391,13 @@ pub const PickerView = struct {
     include_skip: bool,
     stage: PickerStage = .root,
     fx_login_session_available: bool = false,
+    antigravity_session_available: bool = false,
     teams: []const login_flow.Team = &.{},
     current_team: ?[]const u8 = null,
     team_query: []const u8 = &.{},
     sign_in: login_flow.SignInSnapshot = .{},
     sign_in_source: credentials.Source = .fx_login,
+    sign_in_antigravity: bool = false,
     sign_in_code_visible: bool = false,
     sign_in_code_mask_count: usize = 0,
     api_key_mask_count: usize = 0,
@@ -485,6 +493,7 @@ pub const PickerView = struct {
                 .login => "Sign in with Vercel",
                 .chatgpt_login => "Sign in with Codex",
                 .grok_login => "Sign in with Grok",
+                .antigravity_login => "Sign in with Antigravity",
                 .setup => if (self.include_skip) "Add an API key" else "API key",
                 .change_team => "Change team",
                 .switch_credential => "Switch credential",
@@ -504,6 +513,7 @@ pub const PickerView = struct {
                 .login => if (self.fx_login_session_available) "connected" else "",
                 .chatgpt_login => if (self.available_sources.contains(.chatgpt_subscription)) "connected" else "",
                 .grok_login => if (self.available_sources.contains(.grok_subscription)) "connected" else "",
+                .antigravity_login => if (self.antigravity_session_available) "connected" else "",
                 .setup, .switch_credential, .switch_provider => "",
                 .automatic => "use the first available source",
                 .change_team => if (self.fx_login_session_available) "choose a team" else "sign in first",
@@ -516,7 +526,8 @@ pub const PickerView = struct {
         return switch (choice) {
             .action => |action| (action != .change_team or self.fx_login_session_available) and
                 (action != .chatgpt_login or !host_target.is_wasm) and
-                (action != .grok_login or !host_target.is_wasm),
+                (action != .grok_login or !host_target.is_wasm) and
+                (action != .antigravity_login or !host_target.is_wasm),
             .provider, .source, .team => true,
         };
     }
@@ -530,7 +541,7 @@ pub const PickerView = struct {
 };
 
 fn connectionChoiceCount() usize {
-    return if (comptime host_target.is_wasm) 2 else 4;
+    return if (comptime host_target.is_wasm) 2 else 5;
 }
 
 fn connectionChoiceAt(index: usize) ?Choice {
@@ -545,7 +556,8 @@ fn connectionChoiceAt(index: usize) ?Choice {
         0 => .{ .action = .login },
         1 => .{ .action = .chatgpt_login },
         2 => .{ .action = .grok_login },
-        3 => .{ .action = .setup },
+        3 => .{ .action = .antigravity_login },
+        4 => .{ .action = .setup },
         else => null,
     };
 }
@@ -780,10 +792,12 @@ pub const Runtime = struct {
     picker_stage: PickerStage = .root,
     provider_picker_active: model_provider.ProviderId = .gateway,
     fx_login_session_available: bool = false,
+    antigravity_session_available: bool = false,
     team_selection: ?login_flow.TeamSelection = null,
     team_query: std.ArrayList(u8) = .empty,
     sign_in_flow: login_flow.SignInRuntime = .{},
     sign_in_source: credentials.Source = .fx_login,
+    sign_in_antigravity: bool = false,
     sign_in_returns_to_root: bool = false,
     sign_in_code_visible: bool = false,
     sign_in_code_input: std.ArrayList(u8) = .empty,
@@ -812,7 +826,7 @@ pub const Runtime = struct {
         secret_store: host.SecretStore,
     ) void {
         comptime {
-            if (std.meta.fields(Self).len != 24) {
+            if (std.meta.fields(Self).len != 26) {
                 @compileError("update Runtime.initInto for the changed field set");
             }
         }
@@ -831,10 +845,12 @@ pub const Runtime = struct {
         storage.picker_stage = .root;
         storage.provider_picker_active = .gateway;
         storage.fx_login_session_available = false;
+        storage.antigravity_session_available = false;
         storage.team_selection = null;
         storage.team_query = .empty;
         storage.sign_in_flow = .{};
         storage.sign_in_source = .fx_login;
+        storage.sign_in_antigravity = false;
         storage.sign_in_returns_to_root = false;
         storage.sign_in_code_visible = false;
         storage.sign_in_code_input = .empty;
@@ -974,6 +990,7 @@ pub const Runtime = struct {
 
     pub fn refreshSourceInventory(self: *Self, alloc: Allocator) !void {
         try self.refreshSourceInventoryWithProbe(alloc, self, probeCredentialSource);
+        self.antigravity_session_available = try antigravity_oauth.sourceExists(alloc);
     }
 
     pub fn refreshChatGptSourceInventory(self: *Self, alloc: Allocator) !void {
@@ -1044,6 +1061,7 @@ pub const Runtime = struct {
             .include_skip = self.picker_include_skip,
             .stage = self.picker_stage,
             .fx_login_session_available = self.fx_login_session_available,
+            .antigravity_session_available = self.antigravity_session_available,
             .teams = if (self.team_selection) |*selection| selection.teams.items else &.{},
             .current_team = if (self.team_selection) |*selection|
                 selection.currentTeam()
@@ -1054,6 +1072,7 @@ pub const Runtime = struct {
             .team_query = self.team_query.items,
             .sign_in = self.sign_in_flow.snapshot(),
             .sign_in_source = self.sign_in_source,
+            .sign_in_antigravity = self.sign_in_antigravity,
             .sign_in_code_visible = self.sign_in_code_visible,
             .sign_in_code_mask_count = @min(self.sign_in_code_input.items.len, max_manual_code_mask_glyphs),
             .api_key_mask_count = @min(self.api_key_input.items.len, max_api_key_mask_glyphs),
@@ -1202,6 +1221,22 @@ pub const Runtime = struct {
         return self.openSignInPickerWithParent(alloc, false, .grok_subscription);
     }
 
+    pub fn openAntigravitySignInPickerFromRoot(self: *Self, alloc: Allocator) !bool {
+        if (comptime host_target.is_wasm) return error.AntigravityOAuthUnavailable;
+        self.exitSignInStage(alloc);
+        if (!try antigravity_oauth.startSignIn(&self.sign_in_flow, alloc, self.oauth_transport)) return false;
+        self.exitApiKeyStage(alloc, .screen_replacement);
+        self.clearTeamSelection(alloc);
+        self.picker_active = true;
+        self.picker_stage = .sign_in;
+        self.picker_selection = null;
+        self.sign_in_source = .fx_login;
+        self.sign_in_antigravity = true;
+        self.sign_in_returns_to_root = true;
+        self.sign_in_code_visible = false;
+        return true;
+    }
+
     fn openSignInPickerWithParent(
         self: *Self,
         alloc: Allocator,
@@ -1222,6 +1257,7 @@ pub const Runtime = struct {
         self.picker_stage = .sign_in;
         self.picker_selection = null;
         self.sign_in_source = source;
+        self.sign_in_antigravity = false;
         self.sign_in_returns_to_root = returns_to_root;
         self.sign_in_code_visible = false;
         return true;
@@ -1411,7 +1447,9 @@ pub const Runtime = struct {
             if (!self.picker_include_skip) {
                 self.clearTeamSelection(alloc);
                 self.picker_stage = .connections;
-                self.picker_selection = .{ .action = switch (self.sign_in_source) {
+                self.picker_selection = .{ .action = if (self.sign_in_antigravity)
+                    .antigravity_login
+                else switch (self.sign_in_source) {
                     .chatgpt_subscription => .chatgpt_login,
                     .grok_subscription => .grok_login,
                     else => .login,
@@ -1443,7 +1481,9 @@ pub const Runtime = struct {
             .root => unreachable,
             .connections => unreachable,
             .provider => unreachable,
-            .sign_in => if (self.sign_in_source == .chatgpt_subscription)
+            .sign_in => if (self.sign_in_antigravity)
+                .antigravity_login
+            else if (self.sign_in_source == .chatgpt_subscription)
                 .chatgpt_login
             else if (self.sign_in_source == .grok_subscription)
                 .grok_login
@@ -1475,7 +1515,7 @@ pub const Runtime = struct {
             .sign_in, .api_key => unreachable,
             .connections => switch (selected) {
                 .action => |action| switch (action) {
-                    .login, .chatgpt_login, .grok_login => self.closePicker(alloc),
+                    .login, .chatgpt_login, .grok_login, .antigravity_login => self.closePicker(alloc),
                     .setup => {},
                     .connections,
                     .change_team,
@@ -1507,7 +1547,7 @@ pub const Runtime = struct {
                     .setup => {},
                     // Only reachable from the switch screen, never the root.
                     .automatic => unreachable,
-                    .login, .chatgpt_login, .grok_login => self.closePicker(alloc),
+                    .login, .chatgpt_login, .grok_login, .antigravity_login => self.closePicker(alloc),
                 },
                 .team => unreachable,
             },
@@ -1627,6 +1667,15 @@ pub const Runtime = struct {
                     self,
                     loadRuntimeCredentialSource,
                 ),
+            .antigravity => if (self.credentialSource() == .antigravity_subscription)
+                false
+            else
+                self.selectSourceWithLoader(
+                    alloc,
+                    .antigravity_subscription,
+                    self,
+                    loadRuntimeCredentialSource,
+                ),
             .grok => if (self.credentialSource() == .grok_subscription)
                 false
             else
@@ -1636,7 +1685,7 @@ pub const Runtime = struct {
                     self,
                     loadRuntimeCredentialSource,
                 ),
-            .gateway => if (self.credentialSource() != .chatgpt_subscription and self.credentialSource() != .grok_subscription)
+            .gateway => if (self.credentialSource() != .chatgpt_subscription and self.credentialSource() != .grok_subscription and self.credentialSource() != .antigravity_subscription)
                 false
             else
                 @as(?bool, try self.reselectByPrecedenceWithDeps(
@@ -2657,13 +2706,14 @@ test "auth onboarding picker exposes the setup paths" {
 
     const picker = runtime.pickerView();
     try std.testing.expect(picker.include_skip);
-    try std.testing.expectEqual(@as(usize, 4), picker.choiceCount());
+    try std.testing.expectEqual(@as(usize, 5), picker.choiceCount());
     try std.testing.expect((Choice{ .action = .login }).eql(picker.choiceAt(0).?));
     try std.testing.expect((Choice{ .action = .chatgpt_login }).eql(picker.choiceAt(1).?));
     try std.testing.expect((Choice{ .action = .grok_login }).eql(picker.choiceAt(2).?));
-    try std.testing.expect((Choice{ .action = .setup }).eql(picker.choiceAt(3).?));
-    try std.testing.expectEqualStrings("Add an API key", picker.choiceLabel(picker.choiceAt(3).?));
-    try std.testing.expect(picker.choiceAt(4) == null);
+    try std.testing.expect((Choice{ .action = .antigravity_login }).eql(picker.choiceAt(3).?));
+    try std.testing.expect((Choice{ .action = .setup }).eql(picker.choiceAt(4).?));
+    try std.testing.expectEqualStrings("Add an API key", picker.choiceLabel(picker.choiceAt(4).?));
+    try std.testing.expect(picker.choiceAt(5) == null);
 }
 
 test "clearing a remembered choice re-resolves even when no login was active" {
@@ -2890,7 +2940,7 @@ test "api key save from setup returns to the selected Connections row" {
     runtime.openPicker(alloc);
     try std.testing.expect(runtime.takePickerChoice(alloc) == null);
     try std.testing.expectEqual(PickerStage.connections, runtime.pickerView().stage);
-    for (0..3) |_| try std.testing.expect(runtime.movePicker(1));
+    for (0..4) |_| try std.testing.expect(runtime.movePicker(1));
     try std.testing.expect((Choice{ .action = .setup }).eql(runtime.takePickerChoice(alloc).?));
 
     runtime.openApiKeyPickerFromRoot(alloc);
@@ -2905,7 +2955,7 @@ test "api key save from setup returns to the selected Connections row" {
     const picker = runtime.pickerView();
     try std.testing.expectEqual(PickerStage.connections, picker.stage);
     try std.testing.expect((Choice{ .action = .setup }).eql(picker.selected_choice.?));
-    try std.testing.expect(picker.choiceIsSelected(picker.choiceAt(3).?));
+    try std.testing.expect(picker.choiceIsSelected(picker.choiceAt(4).?));
 }
 
 test "auth runtime saves and reloads through its injected secret store" {
@@ -3252,6 +3302,22 @@ fn enterPendingTestSignIn(runtime: *Runtime, alloc: Allocator, accepts_manual_co
     runtime.picker_active = true;
     runtime.picker_stage = .sign_in;
     runtime.sign_in_source = .grok_subscription;
+}
+
+test "Antigravity sign-in returns to its Connections row" {
+    const alloc = std.testing.allocator;
+    var runtime: Runtime = .{};
+    defer runtime.deinit(alloc);
+    runtime.picker_active = true;
+    runtime.picker_stage = .sign_in;
+    runtime.sign_in_source = .fx_login;
+    runtime.sign_in_antigravity = true;
+    runtime.sign_in_returns_to_root = true;
+
+    try std.testing.expect(runtime.popPickerStage(alloc));
+    const picker = runtime.pickerView();
+    try std.testing.expectEqual(PickerStage.connections, picker.stage);
+    try std.testing.expect((Choice{ .action = .antigravity_login }).eql(picker.selected_choice.?));
 }
 
 test "manual code capability starts collapsed" {

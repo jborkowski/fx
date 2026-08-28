@@ -4,6 +4,7 @@ const io_mod = @import("../shared/io.zig");
 const app_lifecycle = @import("../app/app_lifecycle.zig");
 const background_record_liveness = @import("../background/background_record_liveness.zig");
 const background_store = @import("../background/background_store.zig");
+const antigravity_oauth = @import("../auth/antigravity_oauth.zig");
 const chatgpt_oauth = @import("../auth/chatgpt_oauth.zig");
 const grok_oauth = @import("../auth/grok_oauth.zig");
 const acp_runner = @import("acp_runner.zig");
@@ -703,6 +704,7 @@ fn activateProviderSelection(
             .gateway => "Gateway is already selected.\n",
             .codex => "Codex is already selected.\n",
             .grok => "Grok is already selected.\n",
+            .antigravity => "Antigravity is already selected.\n",
         });
         return true;
     }
@@ -749,6 +751,7 @@ fn activateProviderSelection(
             switch (target) {
                 .codex => "Codex credential is unavailable",
                 .grok => "Grok credential is unavailable",
+                .antigravity => "Antigravity credential is unavailable; start fx, run /login, and choose Antigravity",
                 .gateway => "configure a Gateway credential first",
             },
         );
@@ -758,6 +761,7 @@ fn activateProviderSelection(
         try writeProviderActivationError(alloc, deps, caller, switch (target) {
             .codex => "Codex model catalog is unavailable",
             .grok => "Grok model catalog is unavailable",
+            .antigravity => "Antigravity model catalog is unavailable",
             .gateway => "Gateway model catalog is unavailable",
         });
         return false;
@@ -800,16 +804,16 @@ fn activateProviderSelection(
         },
         .outcome => {},
     }
-    if (performed_login) |provider| switch (provider) {
-        .codex => try writeStdout(deps, "Signed in with Codex.\n"),
-        .grok => try writeStdout(deps, "Signed in with Grok.\n"),
-        .gateway => unreachable,
-    };
+    if (performed_login) |provider| {
+        if (provider == .codex) try writeStdout(deps, "Signed in with Codex.\n");
+        if (provider == .grok) try writeStdout(deps, "Signed in with Grok.\n");
+    }
     if (caller == .provider_command) {
         try writeStdout(deps, switch (target) {
             .gateway => "Provider set to Gateway.\n",
             .codex => "Provider set to Codex.\n",
             .grok => "Provider set to Grok.\n",
+            .antigravity => "Provider set to Antigravity.\n",
         });
     }
     return true;
@@ -932,7 +936,7 @@ fn runNonInteractiveWithDeps(
         .issue => |rest| return runGithubWorkflow(alloc, rest, cfg, global_args.modifiers, deps, .issue),
         .login => |rest| {
             const maybe_login_provider = parseLoginProvider(rest) catch {
-                try writeStderr(deps, "usage: fx login [vercel|codex|grok]\n");
+                try writeStderr(deps, "usage: fx login [vercel|codex|grok|antigravity]\n");
                 return .handled_failure;
             };
             // Preserve the original `fx login` behavior for scripts and users.
@@ -971,6 +975,27 @@ fn runNonInteractiveWithDeps(
                     }
                     try writeStdout(deps, "Signed in with Codex.\n");
                 },
+                .antigravity => {
+                    antigravity_oauth.runLogin(
+                        alloc,
+                        cfg.gateway_provider.oauth_transport,
+                        cfg.url_opener,
+                    ) catch |err| {
+                        debug_trace.logf("auth", "Antigravity login failed err={s}", .{@errorName(err)});
+                        const message = switch (err) {
+                            error.LoginTimedOut => "fx login: Antigravity authorization expired; run fx login antigravity again\n",
+                            error.AntigravityAuthorizationFailed => "fx login: Antigravity authorization denied\n",
+                            error.AntigravityFreeTierIneligible => "fx login: this Google account is not eligible for the Antigravity free tier\n",
+                            else => "fx login: failed to sign in with Antigravity\n",
+                        };
+                        try writeStderr(deps, message);
+                        return .handled_failure;
+                    };
+                    if (!try activateProviderSelection(alloc, cfg, deps, .antigravity, .provider_login)) {
+                        return .handled_failure;
+                    }
+                    try writeStdout(deps, "Signed in with Antigravity.\n");
+                },
                 .grok => {
                     grok_oauth.runLogin(
                         alloc,
@@ -991,7 +1016,7 @@ fn runNonInteractiveWithDeps(
         },
         .logout => |rest| {
             const maybe_login_provider = parseLoginProvider(rest) catch {
-                try writeStderr(deps, "usage: fx logout [vercel|codex|grok]\n");
+                try writeStderr(deps, "usage: fx logout [vercel|codex|grok|antigravity]\n");
                 return .handled_failure;
             };
             // Preserve the original `fx logout` behavior for scripts and users.
@@ -1012,6 +1037,26 @@ fn runNonInteractiveWithDeps(
                     },
                     .deleted_not_durable => result: {
                         try writeStderr(deps, "fx logout: failed to durably remove saved Codex login\n");
+                        break :result .handled_failure;
+                    },
+                };
+            }
+            if (login_provider == .antigravity) {
+                const outcome = antigravity_oauth.logout() catch {
+                    try writeStderr(deps, "fx logout: failed to durably remove saved Antigravity login\n");
+                    return .handled_failure;
+                };
+                return switch (outcome) {
+                    .deleted => result: {
+                        try writeStdout(deps, "Signed out of Antigravity.\n");
+                        break :result .handled_success;
+                    },
+                    .missing => result: {
+                        try writeStdout(deps, "No Antigravity login session found.\n");
+                        break :result .handled_success;
+                    },
+                    .deleted_not_durable => result: {
+                        try writeStderr(deps, "fx logout: failed to durably remove saved Antigravity login\n");
                         break :result .handled_failure;
                     },
                 };
@@ -1080,11 +1125,11 @@ fn runNonInteractiveWithDeps(
         },
         .provider => |rest| {
             if (rest.len != 1) {
-                try writeStderr(deps, "usage: fx provider <gateway|codex|grok>\n");
+                try writeStderr(deps, "usage: fx provider <gateway|codex|grok|antigravity>\n");
                 return .handled_failure;
             }
             const target = model_provider.parse(rest[0]) orelse {
-                try writeStderr(deps, "fx provider: expected gateway, codex, or grok\n");
+                try writeStderr(deps, "fx provider: expected gateway, codex, grok, or antigravity\n");
                 return .handled_failure;
             };
             return if (try activateProviderSelection(alloc, cfg, deps, target, .provider_command))
@@ -1180,6 +1225,7 @@ fn runNonInteractiveWithDeps(
                     .gateway => "fx models: Gateway model catalog is unavailable\n",
                     .codex => "fx models: Codex model catalog is unavailable\n",
                     .grok => "fx models: Grok model catalog is unavailable\n",
+                    .antigravity => "fx models: Antigravity model catalog is unavailable\n",
                 });
                 return .handled_failure;
             };

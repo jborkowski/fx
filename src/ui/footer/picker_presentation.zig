@@ -63,7 +63,7 @@ pub fn authPickerRowCount(view: auth_runtime.PickerView) u16 {
         };
     }
     if (view.stage == .api_key) return 4;
-    if (view.stage == .root and view.include_skip) return 18;
+    if (view.stage == .root and view.include_skip) return 19;
     if (isSetupListStage(view.stage)) return @intCast(2 + @max(view.choiceCount(), 1));
     return @intCast(1 + @max(view.choiceCount(), 1));
 }
@@ -83,7 +83,7 @@ fn setupChoiceLabel(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                 .switch_provider => "Model provider",
                 .change_team => "Vercel team",
                 .switch_credential => "Credential source",
-                .login, .chatgpt_login, .grok_login, .setup, .automatic => "",
+                .login, .chatgpt_login, .grok_login, .antigravity_login, .setup, .automatic => "",
             },
             .provider, .source, .team => "",
         },
@@ -92,6 +92,7 @@ fn setupChoiceLabel(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                 .login => "Vercel account",
                 .chatgpt_login => "Codex subscription",
                 .grok_login => "Grok subscription",
+                .antigravity_login => "Antigravity account",
                 .setup => "AI Gateway API key",
                 .connections, .change_team, .switch_credential, .switch_provider, .automatic => "",
             },
@@ -106,7 +107,7 @@ fn setupChoiceValue(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
     return switch (view.stage) {
         .root => switch (choice) {
             .action => |action| switch (action) {
-                .connections => if (view.available_sources.count() > 0) "connected" else "not connected",
+                .connections => if (view.available_sources.count() > 0 or view.antigravity_session_available) "connected" else "not connected",
                 .switch_provider => view.choiceLabel(.{ .provider = view.active_provider }),
                 .change_team => if (!view.fx_login_session_available)
                     "sign in to manage"
@@ -118,7 +119,7 @@ fn setupChoiceValue(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                     view.activeSourceLabel()
                 else
                     "not connected",
-                .login, .chatgpt_login, .grok_login, .setup, .automatic => "",
+                .login, .chatgpt_login, .grok_login, .antigravity_login, .setup, .automatic => "",
             },
             .provider, .source, .team => "",
         },
@@ -127,6 +128,7 @@ fn setupChoiceValue(view: auth_runtime.PickerView, choice: auth_runtime.Choice) 
                 .login => if (view.fx_login_session_available) "connected" else "not connected",
                 .chatgpt_login => if (view.available_sources.contains(.chatgpt_subscription)) "connected" else "not connected",
                 .grok_login => if (view.available_sources.contains(.grok_subscription)) "connected" else "not connected",
+                .antigravity_login => if (view.antigravity_session_available) "connected" else "not connected",
                 .setup => if (view.available_sources.contains(.stored_key))
                     "stored"
                 else if (view.available_sources.contains(.ai_gateway_api_key))
@@ -285,6 +287,7 @@ pub noinline fn composeAuthPickerRow(
             alloc,
             view.sign_in,
             view.sign_in_source,
+            view.sign_in_antigravity,
             view.sign_in_code_visible,
             view.sign_in_code_mask_count,
             source_row_index,
@@ -351,13 +354,13 @@ const onboarding_note = "   ⚠︎ Note: fx is experimental and defaults to auto
 const onboarding_note_link = onboarding_note ++ " \x1b]8;id=fx-onboarding;https://fx.sh/docs/stability\x1b\\\x1b[4mLearn more\x1b[24m\x1b]8;;\x1b\\";
 
 fn onboardingProjectedRowIndex(view: auth_runtime.PickerView, row_index: u16, row_count: u16) u16 {
-    if (row_count >= 18) return row_index;
+    if (row_count >= 19) return row_index;
 
     const selected_row: u16 = 8 + @as(u16, @intCast(view.selectedIndex()));
-    const priority = [_]u16{ selected_row, 11, 9, 10, 8, 15, 7, 12, 5, 0, 2, 3, 6, 13, 14, 1, 4, 16, 17 };
+    const priority = [_]u16{ selected_row, 12, 9, 10, 11, 8, 16, 7, 13, 5, 0, 2, 3, 6, 14, 15, 1, 4, 17, 18 };
 
     var projected_index: u16 = 0;
-    for (0..18) |source_row| {
+    for (0..19) |source_row| {
         for (priority[0..@min(row_count, priority.len)]) |included_row| {
             if (source_row != included_row) continue;
             if (projected_index == row_index) return @intCast(source_row);
@@ -365,7 +368,7 @@ fn onboardingProjectedRowIndex(view: auth_runtime.PickerView, row_index: u16, ro
             break;
         }
     }
-    return 17;
+    return 18;
 }
 
 fn composeOnboardingPickerRow(
@@ -385,6 +388,7 @@ fn composeOnboardingPickerRow(
         9 => 1,
         10 => 2,
         11 => 3,
+        12 => 4,
         else => null,
     };
     if (maybe_choice_index) |choice_index| {
@@ -412,10 +416,10 @@ fn composeOnboardingPickerRow(
         5 => "   You can change this anytime with /setup.",
         6 => "",
         7 => "   Get started",
-        12 => if (display_width.visibleWidthIgnoringAnsi(onboarding_note_link) <= width) onboarding_note_link else onboarding_note,
-        13, 14 => "",
-        15 => "   Esc to set up later · Explore all commands with /help",
-        16, 17 => "",
+        13 => if (display_width.visibleWidthIgnoringAnsi(onboarding_note_link) <= width) onboarding_note_link else onboarding_note,
+        14, 15 => "",
+        16 => "   Esc to set up later · Explore all commands with /help",
+        17, 18 => "",
         else => "",
     };
     try row_text.appendClipped(alloc, &row, label, width);
@@ -427,6 +431,7 @@ fn composeSignInPickerRow(
     alloc: Allocator,
     snapshot: login_flow.SignInSnapshot,
     source: credentials.Source,
+    antigravity: bool,
     manual_code_visible: bool,
     manual_code_mask_count: usize,
     row_index: u16,
@@ -512,6 +517,17 @@ fn composeSignInPickerRow(
         try row.appendSlice(alloc, ui_render.reset_style);
         return row;
     }
+    if (antigravity and !manual_code_visible and row_index == 4) {
+        try row.appendSlice(alloc, ui_render.dim_style);
+        try row_text.appendClipped(
+            alloc,
+            &row,
+            "  Browser didn't return? Press Tab to enter a code",
+            width,
+        );
+        try row.appendSlice(alloc, ui_render.reset_style);
+        return row;
+    }
 
     try row.appendSlice(
         alloc,
@@ -521,12 +537,17 @@ fn composeSignInPickerRow(
         else
             ui_render.dim_style,
     );
-    if (source == .grok_subscription and manual_code_visible and row_index == 4) {
-        try row_text.appendClipped(alloc, &row, "  Paste the code shown by xAI", width);
+    if ((source == .grok_subscription or antigravity) and manual_code_visible and row_index == 4) {
+        try row_text.appendClipped(
+            alloc,
+            &row,
+            if (antigravity) "  Paste the Google callback URL or authorization code" else "  Paste the code shown by xAI",
+            width,
+        );
         try row.appendSlice(alloc, ui_render.reset_style);
         return row;
     }
-    if (source == .grok_subscription and manual_code_visible and row_index == 5) {
+    if ((source == .grok_subscription or antigravity) and manual_code_visible and row_index == 5) {
         const prefix = "  ┃ ";
         try row_text.appendClipped(alloc, &row, prefix, width);
         const used: u16 = @intCast(@min(display_width.visibleWidth(prefix), width));
@@ -541,13 +562,15 @@ fn composeSignInPickerRow(
         try row.appendSlice(alloc, ui_render.reset_style);
         return row;
     }
-    if (source == .grok_subscription and manual_code_visible and row_index == 6) {
+    if ((source == .grok_subscription or antigravity) and manual_code_visible and row_index == 6) {
         try row.appendSlice(alloc, ui_render.reset_style);
         return row;
     }
     var label_buf: [512]u8 = undefined;
     const label = switch (row_index) {
-        0 => if (source == .chatgpt_subscription)
+        0 => if (antigravity)
+            "   Sign in with Antigravity"
+        else if (source == .chatgpt_subscription)
             "   Sign in with Codex"
         else if (source == .grok_subscription)
             "   Sign in with Grok"
@@ -558,7 +581,9 @@ fn composeSignInPickerRow(
             &label_buf,
             "   Open   {s}",
             .{snapshot.verification_uri},
-        ) catch if (source == .chatgpt_subscription)
+        ) catch if (antigravity)
+            "   Open the Antigravity authorization page"
+        else if (source == .chatgpt_subscription)
             "   Open the Codex authorization page"
         else if (source == .grok_subscription)
             "   Open the Grok authorization page"
@@ -1887,7 +1912,7 @@ test "auth onboarding composes the welcome copy and setup choices" {
         .include_skip = true,
     };
 
-    try std.testing.expectEqual(@as(u16, 18), authPickerRowCount(view));
+    try std.testing.expectEqual(@as(u16, 19), authPickerRowCount(view));
     var screen: std.ArrayList(u8) = .empty;
     defer screen.deinit(alloc);
     for (0..authPickerRowCount(view)) |row_index| {
@@ -1926,11 +1951,15 @@ test "auth onboarding composes the welcome copy and setup choices" {
     defer grok_row.deinit(alloc);
     try std.testing.expect(std.mem.find(u8, grok_row.items, "Sign in with Grok") != null);
 
-    var unselected_row = try composeAuthPickerRow(alloc, view, 11, authPickerRowCount(view), 100);
+    var antigravity_row = try composeAuthPickerRow(alloc, view, 11, authPickerRowCount(view), 100);
+    defer antigravity_row.deinit(alloc);
+    try std.testing.expect(std.mem.find(u8, antigravity_row.items, "Sign in with Antigravity") != null);
+
+    var unselected_row = try composeAuthPickerRow(alloc, view, 12, authPickerRowCount(view), 100);
     defer unselected_row.deinit(alloc);
     try std.testing.expect(std.mem.find(u8, unselected_row.items, "Add an API key") != null);
 
-    var narrow_note = try composeAuthPickerRow(alloc, view, 12, authPickerRowCount(view), 58);
+    var narrow_note = try composeAuthPickerRow(alloc, view, 13, authPickerRowCount(view), 58);
     defer narrow_note.deinit(alloc);
     try std.testing.expect(std.mem.find(u8, narrow_note.items, "https://fx.sh/docs/stability") == null);
 
@@ -1946,6 +1975,43 @@ test "auth onboarding composes the welcome copy and setup choices" {
     try std.testing.expect(std.mem.find(u8, compact_screen.items, "Add an API key") != null);
     try std.testing.expect(std.mem.find(u8, compact_screen.items, "Sign in with Codex") != null);
     try std.testing.expect(std.mem.find(u8, screen.items, "Sign in with Grok") != null);
+}
+
+test "Antigravity sign-in uses Antigravity authorization copy" {
+    const alloc = std.testing.allocator;
+    const view = auth_runtime.PickerView{
+        .active = true,
+        .available_sources = .empty,
+        .selected_choice = null,
+        .active_source = null,
+        .include_skip = false,
+        .stage = .sign_in,
+        .sign_in_antigravity = true,
+        .sign_in = .{
+            .state = .polling,
+            .verification_uri = "https://accounts.google.com/o/oauth2/v2/auth",
+            .accepts_manual_code = true,
+        },
+    };
+
+    var heading = try composeAuthPickerRow(alloc, view, 0, authPickerRowCount(view), 100);
+    defer heading.deinit(alloc);
+    try std.testing.expect(std.mem.find(u8, heading.items, "Sign in with Antigravity") != null);
+    try std.testing.expect(std.mem.find(u8, heading.items, "Vercel") == null);
+
+    var authorization = try composeAuthPickerRow(alloc, view, 2, authPickerRowCount(view), 100);
+    defer authorization.deinit(alloc);
+    try std.testing.expect(std.mem.find(u8, authorization.items, "accounts.google.com") != null);
+
+    var browser_hint = try composeAuthPickerRow(alloc, view, 4, authPickerRowCount(view), 100);
+    defer browser_hint.deinit(alloc);
+    try std.testing.expect(std.mem.find(u8, browser_hint.items, "Press Tab to enter a code") != null);
+
+    var manual_view = view;
+    manual_view.sign_in_code_visible = true;
+    var manual_hint = try composeAuthPickerRow(alloc, manual_view, 4, authPickerRowCount(manual_view), 100);
+    defer manual_hint.deinit(alloc);
+    try std.testing.expect(std.mem.find(u8, manual_hint.items, "Google callback URL or authorization code") != null);
 }
 
 test "setup root shows prerequisites and active routing values" {
