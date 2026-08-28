@@ -544,7 +544,7 @@ fn streamAgentCompletion(
     else
         vercel_failure_diagnostics.collect(alloc, payload, result.err_body);
     if (result.status != .ok) return .{ .failed = .{
-        .kind = failureKind(result.status),
+        .kind = agent_stream_provider_contract.failureKindForHttpStatus(result.status),
         .detail = result.err_body,
         .diagnostics = .{
             .schema = diagnostics.schema,
@@ -613,21 +613,6 @@ const EventBridge = struct {
         sink(raw).emit(.{ .tool_started = .{ .id = id, .name = name, .label = label } });
     }
 };
-
-fn failureKind(status: std.http.Status) agent_stream_provider_contract.FailureKind {
-    return switch (status) {
-        .bad_request => .invalid_request,
-        .unauthorized => .unauthorized,
-        .forbidden => .forbidden,
-        .payload_too_large => .request_too_large,
-        .too_many_requests => .rate_limited,
-        .internal_server_error => .server_error,
-        .bad_gateway => .bad_gateway,
-        .service_unavailable => .unavailable,
-        .gateway_timeout => .gateway_timeout,
-        else => .provider_error,
-    };
-}
 
 fn fetchCredits(
     _: ?*anyopaque,
@@ -780,13 +765,14 @@ const OAuthHttpOperation = struct {
                     .post_form => .{ .override = "application/x-www-form-urlencoded" },
                     .post_json => .{ .override = "application/json" },
                 },
-                .user_agent = .{ .override = gateway_client.user_agent },
+                .user_agent = .{ .override = self.request.user_agent orelse gateway_client.user_agent },
                 .accept_encoding = .omit,
                 .authorization = if (self.request.authorization) |value|
                     .{ .override = value }
                 else
                     .default,
             },
+            .extra_headers = self.request.extra_headers,
             .redirect_behavior = .unhandled,
             .response_writer = &response_writer,
         }) catch |err| switch (err) {

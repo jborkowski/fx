@@ -1411,6 +1411,7 @@ fn putModelPreference(
         .gateway => "model",
         .codex => "codex_model",
         .grok => "grok_model",
+        .antigravity => "antigravity_model",
     };
     if (root.contains(legacy_key)) {
         _ = root.orderedRemove(legacy_key);

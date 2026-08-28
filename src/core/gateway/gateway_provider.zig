@@ -56,6 +56,31 @@ pub const CliModelCatalogProvider = struct {
     }
 };
 
+pub fn projectCliModelCatalog(
+    provider: model_catalog.Provider,
+    alloc: Allocator,
+    input: CliModelCatalogInput,
+) CliModelCatalogResult {
+    return switch (model_catalog.fetchWithPublicFallback(provider, alloc, .{
+        .access = input.access,
+        .endpoint = input.endpoint,
+        .cancel_flag = input.cancel_flag,
+        .view = .full,
+    })) {
+        .loaded => |loaded| blk: {
+            var catalog = loaded.catalog;
+            defer model_catalog.freeModelCatalog(alloc, &catalog);
+            const ids = model_catalog.projectModelIds(alloc, catalog.items) catch return .{ .failure = .{
+                .access = loaded.provenance.access,
+                .anonymous_fallback_used = false,
+                .failure = .{ .category = .resource_exhausted },
+            } };
+            break :blk .{ .loaded = .{ .ids = ids, .provenance = loaded.provenance } };
+        },
+        .failed => |failure| .{ .failure = failure },
+    };
+}
+
 pub const CreditsLookupInput = struct {
     credential: ?[]const u8,
     credential_source: ?credentials.Source = null,

@@ -30,27 +30,7 @@ fn fetchCliModelCatalog(
     alloc: std.mem.Allocator,
     input: gateway_provider.CliModelCatalogInput,
 ) gateway_provider.CliModelCatalogResult {
-    return switch (model_catalog.fetchWithPublicFallback(model_catalog_provider, alloc, .{
-        .access = input.access,
-        .endpoint = input.endpoint,
-        .cancel_flag = input.cancel_flag,
-        .view = .full,
-    })) {
-        .loaded => |loaded| blk: {
-            var catalog = loaded.catalog;
-            defer model_catalog.freeModelCatalog(alloc, &catalog);
-            const ids = model_catalog.projectModelIds(alloc, catalog.items) catch return .{ .failure = .{
-                .access = loaded.provenance.access,
-                .anonymous_fallback_used = false,
-                .failure = .{ .category = .resource_exhausted },
-            } };
-            break :blk .{ .loaded = .{
-                .ids = ids,
-                .provenance = loaded.provenance,
-            } };
-        },
-        .failed => |failure| .{ .failure = failure },
-    };
+    return gateway_provider.projectCliModelCatalog(model_catalog_provider, alloc, input);
 }
 
 fn fetchCatalogForProvider(

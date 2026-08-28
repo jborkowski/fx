@@ -154,6 +154,100 @@ pub fn dynamicFunctionSchemaJsonAlloc(
     return try out.toOwnedSlice();
 }
 
+/// Cloud Code Assist's Claude/GPT-OSS custom-tool bridge validates the legacy
+/// `parameters` field against a protobuf `Schema` that accepts only type,
+/// description, properties, required, items and enum. Bounds, additional
+/// property flags, nullable unions (anyOf) and oneOf are rejected with HTTP
+/// 400, so this serialization drops them; callers still validate tool
+/// arguments after the model emits them.
+pub fn writeCustomBridgeObjectSchema(
+    alloc: std.mem.Allocator,
+    writer: *std.Io.Writer,
+    schema: ObjectSchema,
+) anyerror!void {
+    try writeCustomBridgeObjectSchemaWithDescription(alloc, writer, schema, "");
+}
+
+fn writeCustomBridgeObjectSchemaWithDescription(
+    alloc: std.mem.Allocator,
+    writer: *std.Io.Writer,
+    schema: ObjectSchema,
+    description: []const u8,
+) anyerror!void {
+    try writer.writeAll("{\"type\":\"object\",\"properties\":{");
+    if (schema.one_of.len == 0) {
+        for (schema.properties, 0..) |property, index| {
+            if (index > 0) try writer.writeByte(',');
+            try std.json.Stringify.value(property.name, .{}, writer);
+            try writer.writeByte(':');
+            try writeCustomBridgeProperty(alloc, writer, property);
+        }
+    }
+    try writer.writeByte('}');
+    if (schema.required.len > 0) {
+        try writer.writeAll(",\"required\":[");
+        for (schema.required, 0..) |name, index| {
+            if (index > 0) try writer.writeByte(',');
+            try std.json.Stringify.value(name, .{}, writer);
+        }
+        try writer.writeByte(']');
+    }
+    try writeCustomBridgeDescription(writer, alloc, description);
+    try writer.writeByte('}');
+}
+
+fn writeCustomBridgeProperty(
+    alloc: std.mem.Allocator,
+    writer: *std.Io.Writer,
+    property: Property,
+) anyerror!void {
+    if (property.shape) |shape| switch (shape.*) {
+        .object => |object_schema| {
+            try writeCustomBridgeObjectSchemaWithDescription(alloc, writer, object_schema.*, property.description);
+            return;
+        },
+        else => {},
+    };
+    try writer.writeAll("{\"type\":");
+    try std.json.Stringify.value(@tagName(property.json_type), .{}, writer);
+    if (property.shape) |shape| switch (shape.*) {
+        .enum_values => |values| {
+            try writer.writeAll(",\"enum\":[");
+            for (values, 0..) |value, index| {
+                if (index > 0) try writer.writeByte(',');
+                try std.json.Stringify.value(value, .{}, writer);
+            }
+            try writer.writeByte(']');
+        },
+        .array_values => |values| {
+            try writer.writeAll(",\"items\":{\"type\":");
+            try std.json.Stringify.value(@tagName(values.json_type), .{}, writer);
+            if (values.enum_values.len > 0) {
+                try writer.writeAll(",\"enum\":[");
+                for (values.enum_values, 0..) |value, index| {
+                    if (index > 0) try writer.writeByte(',');
+                    try std.json.Stringify.value(value, .{}, writer);
+                }
+                try writer.writeByte(']');
+            }
+            try writer.writeByte('}');
+        },
+        .array_objects => |items| {
+            try writer.writeAll(",\"items\":");
+            try writeCustomBridgeObjectSchema(alloc, writer, items.*);
+        },
+        else => {},
+    };
+    try writeCustomBridgeDescription(writer, alloc, property.description);
+    try writer.writeByte('}');
+}
+
+fn writeCustomBridgeDescription(writer: *std.Io.Writer, alloc: std.mem.Allocator, description: []const u8) !void {
+    if (description.len == 0) return;
+    try writer.writeAll(",\"description\":");
+    try writeCappedDescriptionJsonString(alloc, writer, description);
+}
+
 pub fn writeObjectSchema(
     alloc: std.mem.Allocator,
     writer: *std.Io.Writer,
@@ -552,6 +646,46 @@ test "builtinFunctionSchemaJsonAlloc serializes every supported property shape" 
     try std.testing.expectEqualStrings(
         "integer",
         record_items.get("properties").?.object.get("id").?.object.get("type").?.string,
+    );
+}
+
+test "custom bridge keeps nested object descriptions inside their schema" {
+    const alloc = std.testing.allocator;
+    const wait_schema = ObjectSchema{
+        .properties = &.{.{ .name = "timeout_ms", .json_type = .integer }},
+        .required = &.{"timeout_ms"},
+    };
+    const schema = ObjectSchema{
+        .properties = &.{
+            .{ .name = "cursor", .json_type = .string },
+            .{
+                .name = "wait",
+                .json_type = .object,
+                .shape = &.{ .object = &wait_schema },
+                .description = "Optional wait that cannot be combined with a cursor.",
+            },
+        },
+    };
+
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try writeCustomBridgeObjectSchema(alloc, &out.writer, schema);
+    const json = try out.toOwnedSlice();
+    defer alloc.free(json);
+    var parsed = try std.json.parseFromSlice(std.json.Value, alloc, json, .{});
+    defer parsed.deinit();
+
+    const properties = parsed.value.object.get("properties").?.object;
+    try std.testing.expectEqual(@as(usize, 2), properties.count());
+    try std.testing.expect(properties.get("description") == null);
+    const wait = properties.get("wait").?.object;
+    try std.testing.expectEqualStrings(
+        "Optional wait that cannot be combined with a cursor.",
+        wait.get("description").?.string,
+    );
+    try std.testing.expectEqualStrings(
+        "integer",
+        wait.get("properties").?.object.get("timeout_ms").?.object.get("type").?.string,
     );
 }
 

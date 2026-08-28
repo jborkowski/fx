@@ -1104,6 +1104,7 @@ tmuxTest(
     await session.waitForText("Connections", TIMEOUT);
     await session.sendKeys("Enter");
     await session.waitForText("Vercel account", TIMEOUT);
+    await session.waitForText("Antigravity account", TIMEOUT);
     await session.sendKeys("Enter");
     const signInScreen = await session.waitForPane(
       (pane) =>
@@ -1466,6 +1467,7 @@ tmuxTest(
     await session.sendKeys("Escape");
     await session.waitForText("Connections", TIMEOUT);
 
+    await session.sendKeys("Down");
     await session.sendKeys("Down");
     await session.sendKeys("Down");
     await session.sendKeys("Down");

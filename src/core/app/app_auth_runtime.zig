@@ -59,6 +59,7 @@ pub fn Runtime(comptime App: type) type {
                 const required_source: credentials.Source = switch (provider) {
                     .codex => .chatgpt_subscription,
                     .grok => .grok_subscription,
+                    .antigravity => .antigravity_subscription,
                     .gateway => app.auth.credentialSource() orelse .fx_login,
                 };
                 const route_change = app.auth.selectForProvider(app.alloc, provider) catch |err| switch (err) {
@@ -280,6 +281,7 @@ pub fn Runtime(comptime App: type) type {
                     .login => try beginSignIn(app, true),
                     .chatgpt_login => try beginChatGptSignIn(app),
                     .grok_login => try beginGrokSignIn(app),
+                    .antigravity_login => try beginAntigravitySignIn(app),
                     .setup => {
                         if (comptime !runtime_profile.allows(App, .native_auth)) {
                             try app.writeDomainNotice(.{
@@ -364,6 +366,10 @@ pub fn Runtime(comptime App: type) type {
                 app.auth.pickerView().sign_in_source
             else
                 .fx_login;
+            const sign_in_antigravity = if (comptime @hasDecl(@TypeOf(app.auth), "pickerView"))
+                app.auth.pickerView().sign_in_antigravity
+            else
+                false;
             app.auth.pulseSignIn(app.alloc);
             switch (app.auth.pollSignInTransition(app.alloc)) {
                 .none => {},
@@ -371,7 +377,7 @@ pub fn Runtime(comptime App: type) type {
                 .failed => |err| {
                     debug_trace.logf("auth", "login failed source={t} err={s}", .{ sign_in_source, @errorName(err) });
                     _ = app.auth.popPickerStage(app.alloc);
-                    try writeLoginError(app, sign_in_source, err);
+                    try writeLoginError(app, sign_in_source, sign_in_antigravity, err);
                 },
                 .succeeded => |completed| {
                     var owned = completed;
@@ -406,6 +412,10 @@ pub fn Runtime(comptime App: type) type {
                         },
                         .grok => {
                             try finishSubscriptionSignIn(app, .grok);
+                            return;
+                        },
+                        .antigravity => {
+                            try finishSubscriptionSignIn(app, .antigravity);
                             return;
                         },
                     }
@@ -640,7 +650,7 @@ pub fn Runtime(comptime App: type) type {
             const started = app.auth.openChatGptSignInPickerFromRoot(app.alloc);
             if (started catch |err| {
                 debug_trace.logf("auth", "ChatGPT login failed err={s}", .{@errorName(err)});
-                try writeLoginError(app, .chatgpt_subscription, err);
+                try writeLoginError(app, .chatgpt_subscription, false, err);
                 return;
             }) {
                 app.shell.render_requests.request(.footer);
@@ -671,7 +681,24 @@ pub fn Runtime(comptime App: type) type {
             const started = app.auth.openGrokSignInPickerFromRoot(app.alloc);
             if (started catch |err| {
                 debug_trace.logf("auth", "Grok login failed err={s}", .{@errorName(err)});
-                try writeLoginError(app, .grok_subscription, err);
+                try writeLoginError(app, .grok_subscription, false, err);
+                return;
+            }) {
+                app.shell.render_requests.request(.footer);
+                if (io_mod.getenv("FX_NO_OPEN_BROWSER") == null) try openSignInBrowser(app);
+            }
+        }
+
+        fn beginAntigravitySignIn(app: *App) !void {
+            try app.flushBeforeBlockingExternalWork();
+            const started = app.auth.openAntigravitySignInPickerFromRoot(app.alloc);
+            if (started catch |err| {
+                debug_trace.logf("auth", "Antigravity login failed err={s}", .{@errorName(err)});
+                try app.writeDomainNotice(.{
+                    .topic = "auth",
+                    .tone = .@"error",
+                    .body = "Antigravity sign-in failed. The stored credential is unchanged.",
+                }, true);
                 return;
             }) {
                 app.shell.render_requests.request(.footer);
@@ -684,7 +711,7 @@ pub fn Runtime(comptime App: type) type {
             const started = app.auth.openChatGptSignInPickerForProviderSwitch(app.alloc);
             if (started catch |err| {
                 debug_trace.logf("auth", "Codex login failed err={s}", .{@errorName(err)});
-                try writeLoginError(app, .chatgpt_subscription, err);
+                try writeLoginError(app, .chatgpt_subscription, false, err);
                 return;
             }) {
                 app.shell.render_requests.request(.footer);
@@ -697,7 +724,7 @@ pub fn Runtime(comptime App: type) type {
             const started = app.auth.openGrokSignInPickerForProviderSwitch(app.alloc);
             if (started catch |err| {
                 debug_trace.logf("auth", "Grok login failed err={s}", .{@errorName(err)});
-                try writeLoginError(app, .grok_subscription, err);
+                try writeLoginError(app, .grok_subscription, false, err);
                 return;
             }) {
                 app.shell.render_requests.request(.footer);
@@ -1052,7 +1079,7 @@ pub fn Runtime(comptime App: type) type {
                 app.auth.openSignInPicker(app.alloc);
             if (started catch |err| {
                 debug_trace.logf("auth", "login failed err={s}", .{@errorName(err)});
-                try writeLoginError(app, .fx_login, err);
+                try writeLoginError(app, .fx_login, false, err);
                 return;
             }) {
                 app.shell.render_requests.request(.footer);
@@ -1193,8 +1220,14 @@ pub fn Runtime(comptime App: type) type {
             }
         }
 
-        fn writeLoginError(app: *App, source: credentials.Source, err: anyerror) !void {
-            const notice: types.SemanticNotice = if (source == .chatgpt_subscription)
+        fn writeLoginError(app: *App, source: credentials.Source, antigravity: bool, err: anyerror) !void {
+            const notice: types.SemanticNotice = if (antigravity)
+                switch (err) {
+                    error.AntigravityAuthorizationFailed => .{ .topic = "auth", .tone = .@"error", .body = "Antigravity sign-in was denied. The stored credential is unchanged." },
+                    error.LoginTimedOut => .{ .topic = "auth", .tone = .warning, .body = "Antigravity sign-in expired. The stored credential is unchanged; run /login to try again." },
+                    else => .{ .topic = "auth", .tone = .@"error", .body = "Antigravity sign-in failed. The stored credential is unchanged." },
+                }
+            else if (source == .chatgpt_subscription)
                 switch (err) {
                     error.ChatGptAuthorizationFailed => .{ .topic = "auth", .tone = .@"error", .body = "Codex sign-in was denied. The current credential is unchanged." },
                     error.ChatGptLoginTimedOut, error.LoginTimedOut => .{ .topic = "auth", .tone = .warning, .body = "Codex sign-in expired. The current credential is unchanged; run /login to try again." },
@@ -1397,6 +1430,7 @@ test "interactive subscription sign-in rejects active and queued work before OAu
             switch (provider) {
                 .codex => try Runtime(BusySignInApp).beginChatGptSignIn(&app),
                 .grok => try Runtime(BusySignInApp).beginGrokSignIn(&app),
+                .antigravity => try Runtime(BusySignInApp).beginAntigravitySignIn(&app),
                 .gateway => unreachable,
             }
 
