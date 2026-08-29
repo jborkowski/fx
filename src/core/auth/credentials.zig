@@ -10,6 +10,7 @@ const model_provider = @import("../config/model_provider.zig");
 const oauth = @import("oauth.zig");
 const oauth_session = @import("oauth_session.zig");
 const oauth_transport = @import("oauth_transport.zig");
+const profile_paths = @import("../shared/profile_paths.zig");
 const secret = @import("secret.zig");
 const types = @import("../shared/types.zig");
 
@@ -24,6 +25,8 @@ pub const CatalogPublicOnly = union(enum) {
     chatgpt_subscription,
     grok_subscription,
     antigravity_subscription,
+    zai_subscription,
+    zai_api_key,
 
     fn credentialSource(self: CatalogPublicOnly) ?Source {
         return switch (self) {
@@ -34,6 +37,8 @@ pub const CatalogPublicOnly = union(enum) {
             .chatgpt_subscription => .chatgpt_subscription,
             .grok_subscription => .grok_subscription,
             .antigravity_subscription => .antigravity_subscription,
+            .zai_subscription => .zai_subscription,
+            .zai_api_key => .zai_api_key,
         };
     }
 };
@@ -48,6 +53,8 @@ pub const CatalogAuthenticatedSource = enum {
     chatgpt_subscription,
     grok_subscription,
     antigravity_subscription,
+    zai_subscription,
+    zai_api_key,
 
     fn credentialSource(self: CatalogAuthenticatedSource) Source {
         return switch (self) {
@@ -58,6 +65,8 @@ pub const CatalogAuthenticatedSource = enum {
             .chatgpt_subscription => .chatgpt_subscription,
             .grok_subscription => .grok_subscription,
             .antigravity_subscription => .antigravity_subscription,
+            .zai_subscription => .zai_subscription,
+            .zai_api_key => .zai_api_key,
         };
     }
 };
@@ -96,7 +105,7 @@ pub const CatalogAccess = union(enum) {
     pub fn publicFallbackAfterRejection(self: CatalogAccess) ?CatalogAccess {
         return switch (self) {
             .public_only => null,
-            .authenticated => |access| if (access.source == .chatgpt_subscription or access.source == .grok_subscription or access.source == .antigravity_subscription)
+            .authenticated => |access| if (access.source == .chatgpt_subscription or access.source == .grok_subscription or access.source == .antigravity_subscription or access.source == .zai_subscription or access.source == .zai_api_key)
                 null
             else
                 .{
@@ -174,6 +183,8 @@ pub fn catalogAccessForCredentialAndAccount(
         .chatgpt_subscription => .chatgpt_subscription,
         .grok_subscription => .grok_subscription,
         .antigravity_subscription => .antigravity_subscription,
+        .zai_subscription => .zai_subscription,
+        .zai_api_key => .zai_api_key,
         .fx_login => blk: {
             const team = team_context orelse
                 return .{ .public_only = .fx_login_team_required };
@@ -186,7 +197,7 @@ pub fn catalogAccessForCredentialAndAccount(
         .authenticated = .{
             .source = authenticated_source,
             .credential = credential,
-            .team_context = if (authenticated_source == .chatgpt_subscription or authenticated_source == .grok_subscription or authenticated_source == .antigravity_subscription) null else team_context,
+            .team_context = if (authenticated_source == .chatgpt_subscription or authenticated_source == .grok_subscription or authenticated_source == .antigravity_subscription or authenticated_source == .zai_subscription or authenticated_source == .zai_api_key) null else team_context,
             .account_id = if (authenticated_source == .grok_subscription or authenticated_source == .antigravity_subscription) account_id else null,
         },
     };
@@ -210,6 +221,8 @@ pub const missing_grok_credential_message = "fx needs a Grok subscription login 
 pub const missing_grok_interactive_credential_message = "Grok needs a subscription login. Run /login, open Connections, then choose Grok subscription.";
 pub const missing_antigravity_credential_message = "fx needs an Antigravity login for this model. Start fx, run /login, and choose Antigravity.";
 pub const missing_antigravity_interactive_credential_message = "Antigravity needs a Google login. Run /login, open Connections, then choose Antigravity.";
+pub const missing_zai_credential_message = "fx needs a Z.ai API key or Coding Plan token. Run fx login zai or set ZAI_API_KEY.";
+pub const missing_zai_interactive_credential_message = "Z.ai needs an API key or Coding Plan token. Set ZAI_API_KEY or run fx login zai for instructions.";
 pub const unreadable_store_message = "fx could not read the stored API key from " ++ stored_key_backend_label ++ ". A key may be saved but unreadable. Set FX_TRACE_LOG for the failing step, or set AI_GATEWAY_API_KEY.";
 
 test "public credential guidance spells fx lowercase" {
@@ -312,6 +325,13 @@ pub fn resolveForProvider(
             };
             return .{ .credential = credential };
         },
+        .zai => {
+            const credential = switch (mode) {
+                .stored => try loadStoredZaiCredential(alloc),
+                .refresh_if_needed => try loadZaiCredential(alloc),
+            };
+            return .{ .credential = credential };
+        },
         .gateway => {},
     }
     return resolvePreferring(
@@ -319,7 +339,7 @@ pub fn resolveForProvider(
         transport,
         secret_store,
         mode,
-        if (preferred == .chatgpt_subscription or preferred == .grok_subscription or preferred == .antigravity_subscription) null else preferred,
+        if (preferred == .chatgpt_subscription or preferred == .grok_subscription or preferred == .antigravity_subscription or preferred == .zai_subscription or preferred == .zai_api_key) null else preferred,
     );
 }
 
@@ -413,6 +433,8 @@ fn loadPreferredSource(
             .stored => loadStoredAntigravityCredential(alloc),
             .refresh_if_needed => loadAntigravityCredential(alloc, transport, .if_needed),
         },
+        .zai_subscription => loadStoredZaiCredential(alloc),
+        .zai_api_key => loadZaiEnvCredential(alloc),
         else => loadSource(alloc, transport, secret_store, source),
     };
 }
@@ -431,6 +453,8 @@ pub fn loadSource(
         .chatgpt_subscription => loadChatGptCredential(alloc, transport, .if_needed),
         .grok_subscription => loadGrokCredential(alloc, transport, .if_needed),
         .antigravity_subscription => loadAntigravityCredential(alloc, transport, .if_needed),
+        .zai_subscription => loadStoredZaiCredential(alloc),
+        .zai_api_key => loadZaiEnvCredential(alloc),
     };
 }
 
@@ -457,6 +481,7 @@ pub fn sourceExists(
         .chatgpt_subscription => chatgpt_oauth.sourceExists(alloc),
         .grok_subscription => grok_oauth.sourceExists(alloc),
         .antigravity_subscription => antigravity_oauth.sourceExists(alloc),
+        .zai_subscription, .zai_api_key => |zai_source| zaiSourceExists(alloc, zai_source),
         .stored_key => blk: {
             if (secret_store.isDisabled()) break :blk false;
             const stored = secret_store.load(alloc) catch |err| switch (err) {
@@ -563,8 +588,95 @@ fn loadStoredAntigravityCredential(alloc: std.mem.Allocator) !?Credential {
     return loadAntigravityCredential(alloc, oauth_transport.unavailable_provider, .stored);
 }
 
+fn loadZaiCredential(alloc: std.mem.Allocator) !?Credential {
+    if (try loadZaiEnvCredential(alloc)) |credential| return credential;
+    return loadStoredZaiCredential(alloc);
+}
+
+fn loadZaiEnvCredential(alloc: std.mem.Allocator) !?Credential {
+    const env_names = [_][]const u8{ "FX_ZAI_API_KEY", "ZAI_API_KEY", "ZHIPU_API_KEY" };
+    for (env_names) |name| {
+        if (nonEmptyEnvValue(name)) |val| {
+            return .{
+                .token = try alloc.dupe(u8, val),
+                .source = .zai_api_key,
+            };
+        }
+    }
+    return null;
+}
+
+fn loadStoredZaiCredential(alloc: std.mem.Allocator) !?Credential {
+    const home = io_mod.getenv("HOME") orelse return null;
+    const auth_path = try profile_paths.zaiAuthPath(alloc, home);
+    defer alloc.free(auth_path);
+
+    var file = std.Io.Dir.openFile(std.Io.Dir.cwd(), io_mod.getIo(), auth_path, .{}) catch return null;
+    defer file.close(io_mod.getIo());
+
+    const max_bytes = 64 * 1024;
+    const bytes = io_mod.readFileToEnd(alloc, &file, max_bytes) catch return null;
+    defer alloc.free(bytes);
+
+    var parsed = std.json.parseFromSlice(std.json.Value, alloc, bytes, .{}) catch return null;
+    defer parsed.deinit();
+
+    if (parsed.value != .object) return null;
+    const obj = parsed.value.object;
+    const token_val = obj.get("api_key") orelse obj.get("token") orelse obj.get("access_token") orelse return null;
+    if (token_val != .string or token_val.string.len == 0) return null;
+
+    return .{
+        .token = try alloc.dupe(u8, token_val.string),
+        .source = .zai_subscription,
+    };
+}
+
+fn zaiSourceExists(alloc: std.mem.Allocator, source: Source) bool {
+    return switch (source) {
+        .zai_api_key => blk: {
+            const env_names = [_][]const u8{ "FX_ZAI_API_KEY", "ZAI_API_KEY", "ZHIPU_API_KEY" };
+            for (env_names) |name| {
+                if (nonEmptyEnvValue(name) != null) break :blk true;
+            }
+            break :blk false;
+        },
+        else => blk: {
+            const home = io_mod.getenv("HOME") orelse break :blk false;
+            const auth_path = profile_paths.zaiAuthPath(alloc, home) catch break :blk false;
+            defer alloc.free(auth_path);
+            var file = std.Io.Dir.openFile(std.Io.Dir.cwd(), io_mod.getIo(), auth_path, .{}) catch break :blk false;
+            file.close(io_mod.getIo());
+            break :blk true;
+        },
+    };
+}
+
 fn nonEmptyEnvValue(name: []const u8) ?[]const u8 {
     return nonEmptyValue(io_mod.getenv(name));
+}
+
+pub const ZaiLogoutOutcome = enum {
+    deleted,
+    missing,
+    deleted_not_durable,
+};
+
+pub fn logoutZai(alloc: std.mem.Allocator) !ZaiLogoutOutcome {
+    const home = io_mod.getenv("HOME") orelse return .missing;
+    const fx_dir_path = try profile_paths.rootDir(alloc, home);
+    defer alloc.free(fx_dir_path);
+
+    var fx_dir = std.Io.Dir.openDirAbsolute(io_mod.getIo(), fx_dir_path, .{}) catch return .missing;
+    defer fx_dir.close(io_mod.getIo());
+
+    fx_dir.deleteFile(io_mod.getIo(), profile_paths.zai_auth_file_name) catch |err| switch (err) {
+        error.FileNotFound => return .missing,
+        else => return err,
+    };
+    const durable: io_mod.DurableOps = .{};
+    durable.sync_dir(durable.ctx, fx_dir) catch return .deleted_not_durable;
+    return .deleted;
 }
 
 fn nonEmptyValue(value: ?[]const u8) ?[]const u8 {
@@ -714,6 +826,8 @@ pub fn sourceLabel(source: Source) []const u8 {
         .chatgpt_subscription => "Codex subscription",
         .grok_subscription => "Grok subscription",
         .antigravity_subscription => "Antigravity",
+        .zai_subscription => "Z.ai subscription",
+        .zai_api_key => "ZAI_API_KEY",
     };
 }
 
@@ -1199,4 +1313,29 @@ test "a disabled store still reports why the fx login was silent" {
     try std.testing.expect(resolution.credential == null);
     try std.testing.expectEqual(FxLoginReadStatus.unavailable, resolution.fx_login_status);
     try std.testing.expectEqual(StoredKeyReadStatus.not_attempted, resolution.stored_key_status);
+}
+
+test "zai credential resolves via environment variables or provider resolution" {
+    const alloc = std.testing.allocator;
+    const env = try CredentialTestEnv.install(alloc, &.{
+        .{ "ZAI_API_KEY", "zai-secret-key-123" },
+    });
+    defer env.deinit();
+
+    try std.testing.expect(try sourceExists(alloc, host.unavailable_secret_store, .zai_api_key));
+    try std.testing.expect(!try sourceExists(alloc, host.unavailable_secret_store, .zai_subscription));
+
+    const resolution = try resolveForProvider(
+        alloc,
+        oauth_transport.unavailable_provider,
+        host.unavailable_secret_store,
+        .refresh_if_needed,
+        .zai,
+        null,
+    );
+    var cred = resolution.credential orelse return error.TestExpectedCredential;
+    defer cred.deinit(alloc);
+
+    try std.testing.expectEqual(Source.zai_api_key, cred.source);
+    try std.testing.expectEqualStrings("zai-secret-key-123", cred.token);
 }

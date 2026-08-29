@@ -60,6 +60,7 @@ pub fn Runtime(comptime App: type) type {
                     .codex => .chatgpt_subscription,
                     .grok => .grok_subscription,
                     .antigravity => .antigravity_subscription,
+                    .zai => .zai_subscription,
                     .gateway => app.auth.credentialSource() orelse .fx_login,
                 };
                 const route_change = app.auth.selectForProvider(app.alloc, provider) catch |err| switch (err) {
@@ -76,6 +77,10 @@ pub fn Runtime(comptime App: type) type {
                             credentials.missing_grok_interactive_credential_message
                         else if (provider == .codex)
                             credentials.missing_chatgpt_interactive_credential_message
+                        else if (provider == .antigravity)
+                            credentials.missing_antigravity_interactive_credential_message
+                        else if (provider == .zai)
+                            credentials.missing_zai_interactive_credential_message
                         else
                             credentials.missing_interactive_credential_message,
                     }, true);
@@ -1431,7 +1436,7 @@ test "interactive subscription sign-in rejects active and queued work before OAu
                 .codex => try Runtime(BusySignInApp).beginChatGptSignIn(&app),
                 .grok => try Runtime(BusySignInApp).beginGrokSignIn(&app),
                 .antigravity => try Runtime(BusySignInApp).beginAntigravitySignIn(&app),
-                .gateway => unreachable,
+                .gateway, .zai => unreachable,
             }
 
             try std.testing.expectEqual(@as(usize, 0), app.auth.start_count);

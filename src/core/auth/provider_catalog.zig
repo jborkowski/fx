@@ -46,6 +46,15 @@ pub const entries = [_]Entry{
         .description = "Google Antigravity / Cloud Code Assist account",
         .subscription = true,
     },
+    .{
+        .id = .zai,
+        .slug = "zai",
+        .aliases = &.{ "z-ai", "zhipu", "glm" },
+        .name = "Z.ai",
+        .route_name = "Z.ai subscription",
+        .description = "Z.ai Coding Plan / GLM models (GLM-5.3, GLM-4.7)",
+        .subscription = true,
+    },
 };
 
 pub fn parse(value: []const u8) ?model_provider.ProviderId {
@@ -70,9 +79,17 @@ test "auth provider catalog uses the model provider identity and explicit aliase
     try std.testing.expectEqual(model_provider.ProviderId.gateway, parse("gateway").?);
     try std.testing.expectEqual(model_provider.ProviderId.codex, parse("codex").?);
     try std.testing.expectEqual(model_provider.ProviderId.grok, parse("grok").?);
+    try std.testing.expectEqual(model_provider.ProviderId.antigravity, parse("antigravity").?);
+    try std.testing.expectEqual(model_provider.ProviderId.antigravity, parse("google").?);
+    try std.testing.expectEqual(model_provider.ProviderId.zai, parse("zai").?);
+    try std.testing.expectEqual(model_provider.ProviderId.zai, parse("z-ai").?);
+    try std.testing.expectEqual(model_provider.ProviderId.zai, parse("zhipu").?);
+    try std.testing.expectEqual(model_provider.ProviderId.zai, parse("glm").?);
     try std.testing.expect(parse("openai-codex") == null);
     try std.testing.expect(parse("chatgpt") == null);
     try std.testing.expect(parse("unknown") == null);
     try std.testing.expect(find(.codex).subscription);
     try std.testing.expect(find(.grok).subscription);
+    try std.testing.expect(find(.antigravity).subscription);
+    try std.testing.expect(find(.zai).subscription);
 }

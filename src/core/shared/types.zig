@@ -95,6 +95,8 @@ pub const CredentialSource = enum {
     chatgpt_subscription,
     grok_subscription,
     antigravity_subscription,
+    zai_subscription,
+    zai_api_key,
 };
 
 pub fn parseCredentialSource(text: []const u8) ?CredentialSource {

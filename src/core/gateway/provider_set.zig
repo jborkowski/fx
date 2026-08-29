@@ -17,6 +17,7 @@ pub const Bundle = struct {
         chatgpt,
         grok,
         antigravity,
+        zai,
     };
     pub const Capabilities = struct {
         fx_search: bool = false,
@@ -53,6 +54,7 @@ pub const Set = struct {
     codex: Bundle,
     grok: Bundle,
     antigravity: Bundle,
+    zai: Bundle = .{},
 
     pub fn select(self: Set, provider: model_provider.ProviderId) Bundle {
         return switch (provider) {
@@ -60,6 +62,7 @@ pub const Set = struct {
             .codex => self.codex,
             .grok => self.grok,
             .antigravity => self.antigravity,
+            .zai => self.zai,
         };
     }
 
@@ -69,6 +72,7 @@ pub const Set = struct {
             .codex = self.codex.deferred_usage,
             .grok = self.grok.deferred_usage,
             .antigravity = self.antigravity.deferred_usage,
+            .zai = self.zai.deferred_usage,
         };
     }
 };
@@ -79,6 +83,7 @@ pub fn gateway_only(gateway: Bundle) Set {
         .codex = .{},
         .grok = .{},
         .antigravity = .{},
+        .zai = .{},
     };
 }
 

@@ -1553,6 +1553,7 @@ fn putModelPreference(
         .codex => "codex_model",
         .grok => "grok_model",
         .antigravity => "antigravity_model",
+        .zai => "zai_model",
     };
     if (root.contains(legacy_key)) {
         _ = root.orderedRemove(legacy_key);

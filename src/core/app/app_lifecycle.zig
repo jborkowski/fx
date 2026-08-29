@@ -1116,6 +1116,7 @@ fn configuredProviderSelection(
         .codex => return error.CodexModelNotSelected,
         .grok => return error.GrokModelNotSelected,
         .antigravity => return error.AntigravityModelNotSelected,
+        .zai => return error.ZaiModelNotSelected,
     };
     return .{ .provider = provider, .model = model };
 }

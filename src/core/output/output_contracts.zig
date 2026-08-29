@@ -853,6 +853,7 @@ pub const ModelListSnapshot = struct {
             .codex => provider_catalog.label(.codex),
             .grok => provider_catalog.label(.grok),
             .antigravity => provider_catalog.label(.antigravity),
+            .zai => provider_catalog.label(.zai),
         };
     }
 
@@ -868,6 +869,7 @@ pub const ModelListSnapshot = struct {
             .chatgpt_subscription => "Codex models require an authenticated Codex catalog.",
             .grok_subscription => "Grok models require an authenticated Grok catalog.",
             .antigravity_subscription => "Antigravity models require an authenticated Google catalog.",
+            .zai_subscription, .zai_api_key => "Z.ai models require an authenticated Z.ai catalog.",
         };
     }
 };

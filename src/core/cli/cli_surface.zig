@@ -705,6 +705,7 @@ fn activateProviderSelection(
             .codex => "Codex is already selected.\n",
             .grok => "Grok is already selected.\n",
             .antigravity => "Antigravity is already selected.\n",
+            .zai => "Z.ai is already selected.\n",
         });
         return true;
     }
@@ -752,6 +753,7 @@ fn activateProviderSelection(
                 .codex => "Codex credential is unavailable",
                 .grok => "Grok credential is unavailable",
                 .antigravity => "Antigravity credential is unavailable; start fx, run /login, and choose Antigravity",
+                .zai => "Z.ai credential is unavailable; set ZAI_API_KEY or configure ~/.fx/zai-auth.json",
                 .gateway => "configure a Gateway credential first",
             },
         );
@@ -762,6 +764,7 @@ fn activateProviderSelection(
             .codex => "Codex model catalog is unavailable",
             .grok => "Grok model catalog is unavailable",
             .antigravity => "Antigravity model catalog is unavailable",
+            .zai => "Z.ai model catalog is unavailable",
             .gateway => "Gateway model catalog is unavailable",
         });
         return false;
@@ -814,6 +817,7 @@ fn activateProviderSelection(
             .codex => "Provider set to Codex.\n",
             .grok => "Provider set to Grok.\n",
             .antigravity => "Provider set to Antigravity.\n",
+            .zai => "Provider set to Z.ai.\n",
         });
     }
     return true;
@@ -936,7 +940,7 @@ fn runNonInteractiveWithDeps(
         .issue => |rest| return runGithubWorkflow(alloc, rest, cfg, global_args.modifiers, deps, .issue),
         .login => |rest| {
             const maybe_login_provider = parseLoginProvider(rest) catch {
-                try writeStderr(deps, "usage: fx login [vercel|codex|grok|antigravity]\n");
+                try writeStderr(deps, "usage: fx login [vercel|codex|grok|antigravity|zai]\n");
                 return .handled_failure;
             };
             // Preserve the original `fx login` behavior for scripts and users.
@@ -1011,12 +1015,16 @@ fn runNonInteractiveWithDeps(
                     }
                     try writeStdout(deps, "Signed in with Grok.\n");
                 },
+                .zai => {
+                    try writeStderr(deps, "fx login: Z.ai uses an API key or Coding Plan token. Set ZAI_API_KEY or save credentials to ~/.fx/zai-auth.json\n");
+                    return .handled_failure;
+                },
             }
             return .handled_success;
         },
         .logout => |rest| {
             const maybe_login_provider = parseLoginProvider(rest) catch {
-                try writeStderr(deps, "usage: fx logout [vercel|codex|grok|antigravity]\n");
+                try writeStderr(deps, "usage: fx logout [vercel|codex|grok|antigravity|zai]\n");
                 return .handled_failure;
             };
             // Preserve the original `fx logout` behavior for scripts and users.
@@ -1037,6 +1045,26 @@ fn runNonInteractiveWithDeps(
                     },
                     .deleted_not_durable => result: {
                         try writeStderr(deps, "fx logout: failed to durably remove saved Codex login\n");
+                        break :result .handled_failure;
+                    },
+                };
+            }
+            if (login_provider == .zai) {
+                const outcome = credentials.logoutZai(alloc) catch {
+                    try writeStderr(deps, "fx logout: failed to durably remove saved Z.ai credential\n");
+                    return .handled_failure;
+                };
+                return switch (outcome) {
+                    .deleted => result: {
+                        try writeStdout(deps, "Signed out of Z.ai.\n");
+                        break :result .handled_success;
+                    },
+                    .missing => result: {
+                        try writeStdout(deps, "No Z.ai login session found.\n");
+                        break :result .handled_success;
+                    },
+                    .deleted_not_durable => result: {
+                        try writeStderr(deps, "fx logout: failed to durably remove saved Z.ai credential\n");
                         break :result .handled_failure;
                     },
                 };
@@ -1226,6 +1254,7 @@ fn runNonInteractiveWithDeps(
                     .codex => "fx models: Codex model catalog is unavailable\n",
                     .grok => "fx models: Grok model catalog is unavailable\n",
                     .antigravity => "fx models: Antigravity model catalog is unavailable\n",
+                    .zai => "fx models: Z.ai model catalog is unavailable\n",
                 });
                 return .handled_failure;
             };

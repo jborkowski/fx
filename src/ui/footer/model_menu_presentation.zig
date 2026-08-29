@@ -408,6 +408,7 @@ fn loadedCatalogStatusText(state: model_cache_runtime.ModelMenuCatalogState) ?[]
             .chatgpt_subscription => "Codex models require an authenticated Codex catalog.",
             .grok_subscription => "Grok models require an authenticated Grok catalog.",
             .antigravity_subscription => "Antigravity models require an authenticated Google catalog.",
+            .zai_subscription, .zai_api_key => "Z.ai models require an authenticated Z.ai catalog.",
         };
     }
     if (state.access_level == .authenticated) {
@@ -420,6 +421,8 @@ fn loadedCatalogStatusText(state: model_cache_runtime.ModelMenuCatalogState) ?[]
             .chatgpt_subscription => "Codex catalog: authenticated with a subscription.",
             .grok_subscription => "Grok catalog: authenticated with a subscription.",
             .antigravity_subscription => "Antigravity catalog: authenticated with Google.",
+            .zai_subscription => "Z.ai catalog: authenticated with Z.ai subscription.",
+            .zai_api_key => "Z.ai catalog: authenticated with Z.ai API key.",
         };
     }
     return null;

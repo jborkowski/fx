@@ -8,6 +8,8 @@ const xai_grok_models = @import("../gateway/xai_grok_models.zig");
 const xai_grok_permission_reviewer = @import("../gateway/xai_grok_permission_reviewer.zig");
 const antigravity = @import("../gateway/antigravity.zig");
 const antigravity_models = @import("../gateway/antigravity_models.zig");
+const zai = @import("../gateway/zai.zig");
+const zai_models = @import("../gateway/zai_models.zig");
 const provider_catalog = @import("../core/auth/provider_catalog.zig");
 
 pub const native = provider_set.Set{
@@ -34,5 +36,12 @@ pub const native = provider_set.Set{
         .agent_stream = antigravity.agent_stream_provider,
         .cli_model_catalog = antigravity_models.cli_model_catalog_provider,
         .model_catalog = antigravity_models.model_catalog_provider,
+    },
+    .zai = .{
+        .presentation = provider_catalog.find(.zai),
+        .auth_strategy = .zai,
+        .agent_stream = zai.agent_stream_provider,
+        .cli_model_catalog = zai_models.cli_model_catalog_provider,
+        .model_catalog = zai_models.model_catalog_provider,
     },
 };

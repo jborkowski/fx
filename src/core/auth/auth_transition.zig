@@ -78,6 +78,10 @@ pub fn signInCompletion(
             .{ .switch_provider = .antigravity }
         else
             .{ .activate_source = .antigravity_subscription },
+        .zai => if (provider_routing_supported)
+            .{ .switch_provider = .zai }
+        else
+            .{ .activate_source = .zai_subscription },
     };
 }
 

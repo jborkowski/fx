@@ -55,6 +55,15 @@ The Grok route uses subscription access directly at xAI and never sends its OAut
 
 Antigravity OAuth can be connected from `/login` under **Connections**. fx completes Google authorization, provisions the Cloud Code Assist free tier when needed, discovers the companion project, and stores the refreshable session privately at `~/.fx/antigravity-auth.json`. Antigravity model transport is not yet exposed as a selectable provider.
 
+Z.ai (Zhipu GLM) is available as a selectable provider with GLM models such as `glm-5.3`:
+
+```bash
+ZAI_API_KEY=your-key fx provider zai
+fx
+```
+
+`fx provider zai` verifies a credential, selects the default Z.ai model, and persists the choice. fx accepts a Z.ai API key or Coding Plan token from the `ZAI_API_KEY`, `ZHIPU_API_KEY`, or `FX_ZAI_API_KEY` environment variables, or from a stored credential at `~/.fx/zai-auth.json` (`{"api_key":"..."}`). Requests go to the Z.ai OpenAI-compatible chat completions endpoint; the coding endpoint is the default and `FX_ZAI_BASE_URL` overrides it. `fx logout zai` removes the stored credential file without affecting other providers.
+
 To use an AI Gateway API key instead:
 
 ```bash
